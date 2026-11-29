@@ -647,6 +647,7 @@ function cleanRec(col,r){
     o.clientId=str(o.clientId,100);o.bikeId=str(o.bikeId,100);
     if(Number(o.deletedAt)>0)o.deletedAt=Math.floor(Number(o.deletedAt));else delete o.deletedAt;
     o.deliveredAt=/^\d{4}-\d{2}-\d{2}$/.test(o.deliveredAt)?o.deliveredAt:(o.status==='entregada'?o.date:null);
+    if(o.status==='entregada'&&!o.budget){o.outAt=/^\d{4}-\d{2}-\d{2}$/.test(o.outAt)?o.outAt:(o.deliveredAt||o.date||null);if(!o.outAt)delete o.outAt;}else delete o.outAt;
   }
   return o;
 }
@@ -874,6 +875,8 @@ async function init(){
 var listAll=function(col){return Object.values(S[col]||{});};
 var list=function(col){var v=listAll(col);return col==='orders'?v.filter(function(o){return !o.deletedAt;}):v;};
 var isBud=function(o){return !!(o&&o.budget);};
+var outD=function(o){return o&&o.status==='entregada'?String(o.outAt||o.deliveredAt||o.date||''):'';};
+var sold=function(){return work().filter(function(o){return o.status==='entregada';});};
 var work=function(){return list('orders').filter(function(o){return !o.budget;});};
 var buds=function(){return list('orders').filter(function(o){return !!o.budget;});};
 var trashList=function(){return listAll('orders').filter(function(o){return o.deletedAt;}).sort(function(a,b){return b.deletedAt-a.deletedAt;});};
@@ -921,7 +924,7 @@ function orderCard(o,noAct,hideSt){
   var c=clientOf(o),b=bikeOf(o),tasks=(o.parts||[]).map(function(p){return p.name;}).filter(Boolean);
   var shown=tasks.slice(0,2).map(esc).join(' · ')+(tasks.length>2?' · +'+(tasks.length-2):'');
   var tot=orderTotal(o),warranty='';
-  if(o.status==='entregada'&&o.deliveredAt&&Number(o.warrantyDays)>0){warranty='Garantía hasta '+fmtDate(addDays(o.deliveredAt,Number(o.warrantyDays)));}
+  if(o.status==='entregada'&&outD(o)&&Number(o.warrantyDays)>0){warranty='Garantía hasta '+fmtDate(addDays(outD(o),Number(o.warrantyDays)));}
   var act='';
   if(!noAct){
     var nx=o.budget?null:NEXT[o.status],wa=waNumber(c.phone);
@@ -981,7 +984,7 @@ function orderListHTML(){
 }
 function trendMonths(){
   var m={};
-  work().forEach(function(o){var k=String(o.date||'').slice(0,7);if(/^\d{4}-\d{2}$/.test(k))m[k]=1;});
+  sold().forEach(function(o){var k=outD(o).slice(0,7);if(/^\d{4}-\d{2}$/.test(k))m[k]=1;});
   return Object.keys(m).sort().reverse();
 }
 function trendMonthName(k){
@@ -1001,8 +1004,8 @@ function trendData(kind){
     var k=norm(n);if(!label[k])label[k]=n;
     map[k]=(map[k]||0)+q;
   };
-  work().forEach(function(o){
-    var om=String(o.date||'').slice(0,7),inCur=!month||om===month,inPrev=!!month&&om===prevM;
+  sold().forEach(function(o){
+    var om=outD(o).slice(0,7),inCur=!month||om===month,inPrev=!!month&&om===prevM;
     if(!inCur&&!inPrev)return;
     if(ui.trEq!=='todo'&&kindOf(o)!==ui.trEq)return;
     var items=(o.parts||[]).map(function(p){return [p.name,Number(p.qty)>0?Number(p.qty):1];});
@@ -1016,7 +1019,7 @@ function trendData(kind){
 function shortMonth(k){var p=k.split('-');return trendMonthName(k).slice(0,3)+' '+p[0];}
 function finSummary(){
   var by=Object.create(null);
-  work().forEach(function(o){var m=String(o.date||'').slice(0,7);if(!/^\d{4}-\d{2}$/.test(m))return;var e=by[m]||(by[m]={t:0,n:0});e.t+=orderTotal(o);e.n++;});
+  sold().forEach(function(o){var m=outD(o).slice(0,7);if(!/^\d{4}-\d{2}$/.test(m))return;var e=by[m]||(by[m]={t:0,n:0});e.t+=orderTotal(o);e.n++;});
   var ms=Object.keys(by).sort().slice(-6);
   return ms.map(function(m,i){var pv=i>0?by[ms[i-1]].t:null;return {m:m,t:by[m].t,n:by[m].n,chg:pv>0?by[m].t/pv-1:null};});
 }
@@ -1061,26 +1064,26 @@ function viewPrices(){
 function trSeg(kind){
   return '<div class="seg" role="radiogroup" aria-label="Qué contar">'+[['parts','Trabajos y repuestos'],['precios','Precios'],['ventas','Ventas']].map(function(x){
     return '<button type="button" role="radio" data-act="tr-kind" data-v="'+x[0]+'" aria-checked="'+(kind===x[0])+'">'+x[1]+'</button>';}).join('')+'</div>'
-    +ayuda({parts:'Muestra los trabajos y repuestos que más se usaron en las órdenes. Elegí el mes y el tipo de equipo con los botones.',precios:'Anotá lo que pagás por un producto cada mes. Cuando lo cargues en otro mes, la app te muestra cuánto cambió.',ventas:'Lista las órdenes de tipo Venta. Se arma sola, no hay que cargar nada acá.'}[kind]||'');
+    +ayuda({parts:'Muestra los trabajos y repuestos que más se usaron en las órdenes ya entregadas. Elegí el mes y el tipo de equipo con los botones.',precios:'Anotá lo que pagás por un producto cada mes. Cuando lo cargues en otro mes, la app te muestra cuánto cambió.',ventas:'Lista las órdenes de tipo Venta ya entregadas. Se arma sola, no hay que cargar nada acá.'}[kind]||'');
 }
 function viewSales(){
   var per=ui.trPeriod,month=/^\d{4}-\d{2}$/.test(per)?per:'',asc=ui.trSort==='asc';
   var pers=[['todo','Todos']].concat(trendMonths().map(function(k){return [k,trendMonthName(k)];}));
   if(per!=='todo'&&!pers.some(function(p){return p[0]===per;}))per=ui.trPeriod='todo';
-  var rows=work().filter(function(o){return kindOf(o)==='venta'&&(!month||String(o.date||'').slice(0,7)===month);})
+  var rows=sold().filter(function(o){return kindOf(o)==='venta'&&(!month||outD(o).slice(0,7)===month);})
     .map(function(o){return {o:o,v:orderTotal(o)};})
-    .sort(function(a,b){return (asc?a.v-b.v:b.v-a.v)||String(b.o.date||'').localeCompare(String(a.o.date||''));});
+    .sort(function(a,b){return (asc?a.v-b.v:b.v-a.v)||outD(b.o).localeCompare(outD(a.o));});
   var max=rows.reduce(function(m,r){return Math.max(m,r.v);},0);
   var list_=rows.map(function(r,i){
     var o=r.o;
     return '<div class="tr-row" data-order="'+esc(o.id)+'" style="cursor:pointer"><span class="tr-rk">'+(i+1)+'</span><span class="tr-nm">'+esc(bikeOf(o).model||'Producto sin nombre')+'</span><span class="tr-n">'+money(r.v)+'</span>'
-      +'<span class="tr-bar"><i style="width:'+(max>0?Math.max(3,Math.round(r.v/max*100)):3)+'%"></i></span><span class="tr-d tr-eq">'+fmtDate(o.date)+'</span></div>';
+      +'<span class="tr-bar"><i style="width:'+(max>0?Math.max(3,Math.round(r.v/max*100)):3)+'%"></i></span><span class="tr-d tr-eq">'+fmtDate(outD(o))+'</span></div>';
   }).join('');
   return '<div class="stack">'+trSeg('ventas')
     +'<div class="filters">'+pers.map(function(p){return '<button class="chip" data-act="tr-per" data-v="'+p[0]+'" aria-pressed="'+(per===p[0])+'">'+p[1]+'</button>';}).join('')+'</div>'
     +'<div class="row"><span></span><button class="btn small ghost" data-act="tr-sort">'+(asc?'De menos a más ↑':'De más a menos ↓')+'</button></div>'
     +(rows.length?'<div class="trlist">'+list_+'</div>'
-      :'<div class="empty"><strong>Todavía no hay ventas</strong>Se arma solo con las órdenes de tipo Venta que cargás.</div>')
+      :'<div class="empty"><strong>Todavía no hay ventas</strong>Se arma solo con las ventas que marcás como entregadas.</div>')
     +'</div>';
 }
 function viewTrend(){
@@ -1111,7 +1114,7 @@ function viewTrend(){
     +'<div class="row"><span></span>'
     +'<button class="btn small ghost" data-act="tr-sort">'+(asc?'De menos a más ↑':'De más a menos ↓')+'</button></div>'
     +(rows.length?'<div class="trlist'+(kind==='parts'?' tr-parts':'')+'">'+list_+'</div>'
-      :'<div class="empty"><strong>Todavía no hay datos</strong>'+(ui.trEq==='venta'?'Las ventas no llevan trabajos ni repuestos.':'Se arma solo con los '+'trabajos y repuestos'+' que cargás en las órdenes.')+'</div>')
+      :'<div class="empty"><strong>Todavía no hay datos</strong>'+(ui.trEq==='venta'?'Las ventas no llevan trabajos ni repuestos.':'Se arma solo con los trabajos y repuestos de las órdenes que marcás como entregadas.')+'</div>')
     +(d.days&&rows.length?'<span class="hint">Las flechas comparan con '+trendMonthName(d.prevM)+'.'+(kind==='parts'?' Se cuentan unidades.':'')+'</span>':(kind==='parts'&&rows.length?'<span class="hint">Se cuentan unidades compradas.</span>':''))
     +'</div>';
 }
@@ -1473,7 +1476,7 @@ function orderViewHTML(){
   var hasLabor=o.labor!==''&&o.labor!=null;
   return '<div class="ofrm">'
     +sec('1','Cliente y equipo',row(bud?'Fecha del presupuesto':(venta?'Fecha de venta':'Fecha de ingreso'),fmtDate(o.date))+row('Cliente',esc(c.name)||'—')+row('Teléfono',esc(c.phone)||'—')+row(EQ[kindOf(o)],esc(b.model)||'—')+(kindOf(o)!=='moto'?'':row('Patente',b.plate?'<span class="plate">'+esc(b.plate)+'</span>':'—')))
-    +(venta||bud?'':sec('2','Estado de orden','<div><span class="pill st-'+esc(o.status)+'">'+STATUS[o.status]+'</span></div>'+(o.deliveredAt?row('Fecha de finalizado',fmtDate(o.deliveredAt)):'')))
+    +(venta||bud?'':sec('2','Estado de orden','<div><span class="pill st-'+esc(o.status)+'">'+STATUS[o.status]+'</span></div>'+(o.deliveredAt?row('Fecha de finalizado',fmtDate(o.deliveredAt)):'')+(o.status==='entregada'&&outD(o)?row('Salió del taller',fmtDate(outD(o))):'')))
     +(venta?'':sec('3','Trabajos y repuestos',(parts.length||Number(o.partsTotal)>0)?parts.map(function(p){var q=Number(p.qty)>0?Number(p.qty):1;var k=(p.cost===''||p.cost==null)?(q>1?'× '+q:''):q+' × '+money(Number(p.cost));return '<div class="vrow"><span class="vv">'+esc(p.name)+'</span><span>'+k+'</span></div>';}).join('')+(Number(o.partsTotal)>0?row('Total Trabajos y Repuestos',money(Number(o.partsTotal))):''):none('Sin trabajos ni repuestos cargados')))
     
     +sec('6','Precio',row(venta?'Total neto':'Mano de obra',hasLabor?money(Number(o.labor)):'—')+'<div class="total"><span class="label">Total</span><span class="money">'+money(orderTotal(o))+'</span></div>')
@@ -1512,6 +1515,7 @@ async function commitOrder(){
   }else{
   if(kind==='venta'){if(o.status!=='entregada')o.status='lista';o.tasks=[];o.parts=[];}
   var de=$('#f-done');o.deliveredAt=kind==='venta'?(o.status==='entregada'?o.date:null):((o.status==='lista'||o.status==='entregada')?((de&&de.value)||null):null);
+  if(o.status==='entregada'&&!o.budget){if(!o.outAt)o.outAt=o.deliveredAt||isoToday();}else delete o.outAt;
   }
 
   var key=norm(name).trim();
@@ -1623,7 +1627,7 @@ async function exportXlsx(){
   };
   add('Clientes',b.clients.map(function(c){return {'ID':c.id,'Nombre':c.name||'','Teléfono':String(c.phone||''),'Modificado':fmtDT(c.updatedAt)};}),['ID','Nombre','Teléfono','Modificado'],[16,28,18,19]);
   add('Motos',b.bikes.map(function(x){return {'ID':x.id,'ID cliente':x.clientId||'','Modelo':x.model||'','Patente':x.plate||'','Modificado':fmtDT(x.updatedAt)};}),['ID','ID cliente','Modelo','Patente','Modificado'],[16,16,26,12,19]);
-  var oh=['ID','Número','Estado','Fecha','ID cliente','ID moto','Cliente','Teléfono','Moto','Patente','Trabajos y repuestos','Total trabajos y repuestos','Mano de obra','Total','Garantía (días)','Entregada el','Tipo','Aviso de lista','Presupuesto','Vigencia (días)','Modificado'];
+  var oh=['ID','Número','Estado','Fecha','ID cliente','ID moto','Cliente','Teléfono','Moto','Patente','Trabajos y repuestos','Total trabajos y repuestos','Mano de obra','Total','Garantía (días)','Entregada el','Salió el','Tipo','Aviso de lista','Presupuesto','Vigencia (días)','Modificado'];
   add('Órdenes',b.orders.slice().sort(function(a,c){return (a.num||0)-(c.num||0);}).map(function(o){
     var c=cn[o.clientId]||{},x=bn[o.bikeId]||{};
     return {'ID':o.id,'Número':o.num,'Estado':STATUS[o.status]||o.status,'Fecha':o.date||'','ID cliente':o.clientId||'','ID moto':o.bikeId||'',
@@ -1632,7 +1636,7 @@ async function exportXlsx(){
       'Total trabajos y repuestos':o.partsTotal===''||o.partsTotal==null?'':o.partsTotal,
       'Mano de obra':o.labor===''||o.labor==null?0:o.labor,'Total':orderTotal(o),
       'Garantía (días)':o.warrantyDays===''||o.warrantyDays==null?'':o.warrantyDays,
-      'Entregada el':o.deliveredAt||'','Tipo':KINDS[kindOf(o)],'Aviso de lista':o.readyAt?toISO(new Date(o.readyAt)):'','Presupuesto':o.budget?'Sí':'','Vigencia (días)':o.budget?(o.validDays||30):'','Modificado':fmtDT(o.updatedAt)};
+      'Entregada el':o.deliveredAt||'','Salió el':o.status==='entregada'?outD(o):'','Tipo':KINDS[kindOf(o)],'Aviso de lista':o.readyAt?toISO(new Date(o.readyAt)):'','Presupuesto':o.budget?'Sí':'','Vigencia (días)':o.budget?(o.validDays||30):'','Modificado':fmtDT(o.updatedAt)};
   }),oh,[16,9,12,12,16,16,24,16,22,11,50,16,13,12,14,13,13,14,12,14,19]);
   var cat=b.catalog,cr=[];
   if(cat){cat.parts.forEach(function(t){cr.push({'Tipo':'Repuesto','Nombre':t});});}
@@ -1673,7 +1677,7 @@ function parseXlsx(buf){
         var a=l.split('|');return {name:(a[0]||'').trim(),qty:Math.max(1,Math.floor(Number(xlNum(a[1])))||1),cost:xlInt(a[2])};
       }).filter(function(p){return p.name;}),
       labor:xlInt(r.manodeobra),partsTotal:xlInt(r.totaltrabajosyrepuestos),warrantyDays:(String(r.garantiadias==null?'':r.garantiadias).trim()===''?'':xlNum(r.garantiadias)),
-      deliveredAt:xlDate(r.entregadael)||null,
+      deliveredAt:xlDate(r.entregadael)||null,outAt:xlDate(r.salioel)||null,
       kind:(function(t){t=String(t==null?'':t).toLowerCase();return t.indexOf('gener')===0?'generador':t.indexOf('desm')===0?'desmalezadora':t.indexOf('vent')===0?'venta':'moto';})(r.tipo)
     };
     var rd=xlDate(r.avisodelista);if(rd)o.readyAt=parseISO(rd).getTime();
@@ -1808,7 +1812,7 @@ function buildPdf(o,c,b,logo){
   var t1=bud?'PRESUPUESTO':(isV?'VENTA':'TRABAJO'),rcx=(xd+LM+LW)/2;
   ctr(rcx,y0+24,t1,17,true,'ink',3);
   ctr(rcx,y0+42,fmtNum(o).replace('N° ','N° '),12,true);
-  var hd=(bud||isV)?o.date:o.deliveredAt,dp=(fmtDate(hd)||'//').split('/');
+  var hd=(bud||isV)?o.date:(outD(o)||o.deliveredAt),dp=(fmtDate(hd)||'//').split('/');
   text(rcx-62,y0+62,'FECHA',9,true);
   [[dp[0],26],[dp[1],26],[dp[2],40]].reduce(function(x,d){rr(x,y0+50,d[1],17,4,0.8);ctr(x+d[1]/2,y0+62,d[0]||'',9,true);return x+d[1]+5;},rcx-18);
   wa(rcx-60,y0+84,9);
@@ -1821,7 +1825,7 @@ function buildPdf(o,c,b,logo){
   if(!isV){
     crow.push(kd==='moto'?[['Moto:',b.model||'',1],['Patente:',b.plate||'',0.3]]:[[EQ[kd]+':',b.model||'',1]]);
     if(bud)crow.push([['Válido hasta:',fmtDate(addDays(o.date,vdays)),1]]);
-    else if(!isV){var wg=Number(o.warrantyDays)||0;if(wg>0)crow.push([o.deliveredAt?['Garantía hasta:',fmtDate(addDays(o.deliveredAt,wg)),1]:['Garantía:',wg+(wg===1?' día':' días'),1]]);}
+    else if(!isV){var wg=Number(o.warrantyDays)||0;if(wg>0)crow.push([outD(o)?['Garantía hasta:',fmtDate(addDays(outD(o),wg)),1]:['Garantía:',wg+(wg===1?' día':' días'),1]]);}
   }
   var CR=19,ch=crow.length*CR+8;
   rr(LM,y,LW,ch,8,1);
@@ -1984,7 +1988,7 @@ var ACTS={
     var o=clone(S.orders[id]);if(!o||!o.budget)return;
     var was=fmtNum(o);
     delete o.budget;delete o.validDays;
-    o.num=nextNum(o.kind||'moto',false);o.status=(o.kind==='venta')?'lista':'ingresada';o.date=isoToday();o.deliveredAt=null;delete o.readyAt;
+    o.num=nextNum(o.kind||'moto',false);o.status=(o.kind==='venta')?'lista':'ingresada';o.date=isoToday();o.deliveredAt=null;delete o.outAt;delete o.readyAt;
     if(bumpCounter(np,o.num))pushCounters();
     if(await attempt(function(){return put('orders',id,o);})){
       if(typeof closeSheet==='function'&&document.querySelector('.sheet'))closeSheet();
@@ -2035,8 +2039,8 @@ var ACTS={
     if(kindOf(o)==='venta'&&o.status==='lista')return;
     if(o.status==='lista')delete o.readyAt;
     
-    o.status=pv;o.updatedAt=Date.now();
-    if(await attempt(function(){return put('orders',o.id,o);}))toast(fmtNum(o)+': volvió a '+STATUS[o.status]);
+    o.status=pv;o.updatedAt=Date.now();delete o.outAt;
+    if(await attempt(function(){return put('orders',o.id,o);}))toast(fmtNum(o)+': volvió a '+STATUS[o.status]+(src.status==='entregada'?'. Ya no cuenta como cobrada.':''));
   },
   'ready-sent':function(el){
     var id=el.dataset.id;
@@ -2052,6 +2056,7 @@ var ACTS={
     var o=clone(src),nx=NEXT[o.status];if(!nx)return;
     o.status=nx[0];o.updatedAt=Date.now();
     if(!o.deliveredAt&&(o.status==='lista'||o.status==='entregada'))o.deliveredAt=kindOf(o)==='venta'?o.date:isoToday();
+    if(o.status==='entregada')o.outAt=isoToday();
     if(await attempt(function(){return put('orders',o.id,o);}))toast(fmtNum(o)+': '+STATUS[o.status]);
   },
   'price-add':async function(){
